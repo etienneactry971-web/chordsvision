@@ -1,0 +1,997 @@
+<!DOCTYPE html>
+<html lang="fr" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChordsVision — Détecteur d'accords MIDI en temps réel</title>
+    <!-- Chargement de Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Police Inter et JetBrains Mono pour un rendu studio musical -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        studio: {
+                            950: '#0a0c10',
+                            900: '#11141c',
+                            800: '#1a1f2c',
+                            700: '#252b3b',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Styles spécifiques pour le clavier de piano réaliste */
+        body {
+            background-color: #0a0c10;
+            color: #f3f4f6;
+            overflow-x: hidden;
+        }
+
+        .piano-container {
+            position: relative;
+            display: flex;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+
+        .key-white {
+            position: relative;
+            flex: 1;
+            min-width: 28px;
+            height: 165px;
+            background: linear-gradient(180deg, #ffffff 0%, #e5e7eb 100%);
+            border: 1px solid #9ca3af;
+            border-bottom-left-radius: 6px;
+            border-bottom-right-radius: 6px;
+            z-index: 1;
+            cursor: pointer;
+            transition: background 0.08s ease, transform 0.05s ease, box-shadow 0.08s ease;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            align-items: center;
+            padding-bottom: 8px;
+            color: #6b7280;
+            font-size: 10px;
+            font-weight: 600;
+        }
+
+        .key-white:hover {
+            background: linear-gradient(180deg, #f9fafb 0%, #d1d5db 100%);
+        }
+
+        .key-white.active-physical {
+            background: linear-gradient(180deg, #22d3ee 0%, #0891b2 100%);
+            color: #083344;
+            border-color: #06b6d4;
+            box-shadow: 0 0 16px rgba(34, 211, 238, 0.5), inset 0 -4px 8px rgba(0, 0, 0, 0.2);
+            transform: translateY(2px);
+        }
+
+        .key-white.active-sustained {
+            background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+            color: #451a03;
+            border-color: #f59e0b;
+            box-shadow: 0 0 14px rgba(245, 158, 11, 0.45), inset 0 -3px 6px rgba(0, 0, 0, 0.15);
+        }
+
+        .key-black {
+            position: absolute;
+            top: 0;
+            width: 62%;
+            height: 102px;
+            background: linear-gradient(180deg, #374151 0%, #111827 100%);
+            border: 1px solid #000000;
+            border-bottom-left-radius: 5px;
+            border-bottom-right-radius: 5px;
+            z-index: 2;
+            cursor: pointer;
+            box-shadow: 2px 4px 6px rgba(0, 0, 0, 0.6), inset 0 -3px 4px rgba(255, 255, 255, 0.08);
+            transition: background 0.08s ease, transform 0.05s ease, box-shadow 0.08s ease;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+            align-items: center;
+            padding-bottom: 6px;
+            color: #9ca3af;
+            font-size: 9px;
+            font-weight: 600;
+        }
+
+        .key-black:hover {
+            background: linear-gradient(180deg, #4b5563 0%, #1f2937 100%);
+        }
+
+        .key-black.active-physical {
+            background: linear-gradient(180deg, #06b6d4 0%, #155e75 100%);
+            color: #ecfeff;
+            border-color: #22d3ee;
+            box-shadow: 0 0 14px rgba(6, 182, 212, 0.7), inset 0 -2px 4px rgba(255, 255, 255, 0.25);
+            transform: translateY(2px);
+        }
+
+        .key-black.active-sustained {
+            background: linear-gradient(180deg, #f59e0b 0%, #92400e 100%);
+            color: #fffbeb;
+            border-color: #fbbf24;
+            box-shadow: 0 0 12px rgba(245, 158, 11, 0.65);
+        }
+
+        /* Barre de défilement personnalisée pour le clavier sur mobile */
+        .custom-scrollbar::-webkit-scrollbar {
+            height: 8px;
+            width: 8px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #11141c;
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #252b3b;
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #374151;
+        }
+
+        /* Effet de lueur douce */
+        .glow-cyan {
+            box-shadow: 0 0 30px -10px rgba(6, 182, 212, 0.25);
+        }
+        .glow-amber {
+            box-shadow: 0 0 30px -10px rgba(245, 158, 11, 0.25);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-cyan-500/30 selection:text-cyan-200">
+
+    <!-- EN-TÊTE STUDIO MUSICAL -->
+    <header class="sticky top-0 z-30 bg-studio-900/90 backdrop-blur-md border-b border-studio-700/80 px-4 sm:px-6 py-3">
+        <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            
+            <!-- Logo & Statut MIDI -->
+            <div class="flex items-center justify-between lg:justify-start gap-4">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500 to-blue-600 flex items-center justify-center shadow-lg shadow-cyan-500/20">
+                        <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"/>
+                        </svg>
+                    </div>
+                    <div>
+                        <h1 class="text-xl font-extrabold tracking-tight text-white flex items-center gap-2">
+                            Chords<span class="text-cyan-400">Vision</span>
+                        </h1>
+                        <p class="text-[11px] text-gray-400 font-medium tracking-wide uppercase">Analyseur d'accords MIDI</p>
+                    </div>
+                </div>
+
+                <!-- Badge statut MIDI temps réel -->
+                <div id="midi-status-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-studio-800 border border-studio-700 text-xs font-medium text-gray-300">
+                    <span id="midi-status-dot" class="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse"></span>
+                    <span id="midi-status-text">Déconnecté</span>
+                </div>
+            </div>
+
+            <!-- Contrôles : Périphérique, Reconnexion, Notation (#/b) -->
+            <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+                <!-- Sélecteur MIDI -->
+                <div class="flex items-center gap-2 flex-1 sm:flex-initial">
+                    <label for="midi-input-select" class="sr-only">Périphérique MIDI</label>
+                    <select id="midi-input-select" class="w-full sm:w-56 bg-studio-800 border border-studio-700 text-gray-200 text-xs sm:text-sm rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 transition">
+                        <option value="">Aucun clavier MIDI détecté</option>
+                    </select>
+                </div>
+
+                <!-- Bouton Rafraîchir / Reconnecter -->
+                <button id="btn-refresh-midi" type="button" title="Rafraîchir les ports MIDI" class="flex items-center gap-1.5 bg-studio-800 hover:bg-studio-700 border border-studio-700 text-gray-200 text-xs sm:text-sm font-medium px-3 py-2 rounded-xl transition active:scale-95">
+                    <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                    </svg>
+                    <span class="hidden sm:inline">Reconnecter</span>
+                </button>
+
+                <!-- Bascule Dièses (#) / Bémols (b) - Dièses activés par défaut -->
+                <div class="flex items-center bg-studio-800 border border-studio-700 rounded-xl p-1" role="group" aria-label="Notation des altérations">
+                    <button id="btn-notation-sharp" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold transition bg-cyan-500 text-studio-950 shadow">
+                        # Dièses
+                    </button>
+                    <button id="btn-notation-flat" type="button" class="px-3 py-1.5 rounded-lg text-xs font-bold transition text-gray-400 hover:text-white">
+                        ♭ Bémols
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- CONTENU PRINCIPAL -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col gap-6">
+
+        <!-- Bannière d'information / Alerte compatibilité (sans alert()) -->
+        <div id="midi-message-banner" class="hidden rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200 flex items-start gap-3">
+            <svg class="w-5 h-5 text-amber-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+            </svg>
+            <span id="midi-message-text"></span>
+        </div>
+
+        <!-- DOUBLE AFFICHAGE SIMULTANÉ DES ACCORDS -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            
+            <!-- CARTE 1 : SANS PÉDALE (Notes physiques uniquement) -->
+            <article class="relative overflow-hidden rounded-3xl bg-studio-900 border border-cyan-500/30 p-6 flex flex-col justify-between min-h-[250px] glow-cyan">
+                <div class="absolute top-0 right-0 w-48 h-48 bg-cyan-500/5 rounded-full blur-3xl pointer-events-none"></div>
+                
+                <div class="flex items-center justify-between gap-2 mb-4">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"></span>
+                            <h2 class="text-sm sm:text-base font-bold text-cyan-300 uppercase tracking-wider">Sans pédale</h2>
+                        </div>
+                        <p class="text-xs text-gray-400 mt-0.5">Touches physiquement enfoncées uniquement (ignore CC64)</p>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono font-semibold">
+                        ACTIF
+                    </span>
+                </div>
+
+                <!-- Nom de l'accord en grand -->
+                <div class="my-2 text-center py-4 rounded-2xl bg-studio-950/60 border border-studio-800">
+                    <div id="chord-no-pedal-name" class="text-5xl sm:text-6xl font-extrabold font-mono tracking-tight text-white">
+                        —
+                    </div>
+                    <div id="chord-no-pedal-full" class="text-xs sm:text-sm text-cyan-400/90 font-medium mt-2 min-h-[1.25rem]">
+                        En attente de notes...
+                    </div>
+                </div>
+
+                <!-- Notes & Explication de la structure -->
+                <div class="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-studio-800">
+                    <div class="flex flex-wrap items-center gap-1.5" id="chord-no-pedal-notes">
+                        <span class="text-xs text-gray-500 italic">Aucune note active</span>
+                    </div>
+                    <div id="chord-no-pedal-structure" class="text-xs text-gray-400 text-left sm:text-right font-medium">
+                        —
+                    </div>
+                </div>
+            </article>
+
+            <!-- CARTE 2 : AVEC PÉDALE (Notes physiques + Sustain CC64) -->
+            <article class="relative overflow-hidden rounded-3xl bg-studio-900 border border-amber-500/30 p-6 flex flex-col justify-between min-h-[250px] glow-amber">
+                <div class="absolute top-0 right-0 w-48 h-48 bg-amber-500/5 rounded-full blur-3xl pointer-events-none"></div>
+                
+                <div class="flex items-center justify-between gap-2 mb-4">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24]"></span>
+                            <h2 class="text-sm sm:text-base font-bold text-amber-300 uppercase tracking-wider">Avec pédale (Sustain)</h2>
+                        </div>
+                        <p class="text-xs text-gray-400 mt-0.5">Inclut les notes maintenues par la pédale (CC64 &ge; 64)</p>
+                    </div>
+                    <!-- Indicateur visuel état pédale -->
+                    <div id="pedal-status-badge" class="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-studio-800 border border-studio-700 text-gray-400 text-[11px] font-mono font-semibold transition-all">
+                        <span id="pedal-status-dot" class="w-2 h-2 rounded-full bg-gray-500"></span>
+                        <span id="pedal-status-text">Pédale : Relâchée</span>
+                    </div>
+                </div>
+
+                <!-- Nom de l'accord en grand -->
+                <div class="my-2 text-center py-4 rounded-2xl bg-studio-950/60 border border-studio-800">
+                    <div id="chord-with-pedal-name" class="text-5xl sm:text-6xl font-extrabold font-mono tracking-tight text-white">
+                        —
+                    </div>
+                    <div id="chord-with-pedal-full" class="text-xs sm:text-sm text-amber-400/90 font-medium mt-2 min-h-[1.25rem]">
+                        En attente de notes...
+                    </div>
+                </div>
+
+                <!-- Notes & Explication de la structure -->
+                <div class="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-studio-800">
+                    <div class="flex flex-wrap items-center gap-1.5" id="chord-with-pedal-notes">
+                        <span class="text-xs text-gray-500 italic">Aucune note active</span>
+                    </div>
+                    <div id="chord-with-pedal-structure" class="text-xs text-gray-400 text-left sm:text-right font-medium">
+                        —
+                    </div>
+                </div>
+            </article>
+        </section>
+
+        <!-- CLAVIER VIRTUEL INTERACTIF & CONTRÔLES DE SIMULATION -->
+        <section class="rounded-3xl bg-studio-900 border border-studio-700/80 p-4 sm:p-6">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+                <div>
+                    <h2 class="text-base font-bold text-white flex items-center gap-2">
+                        Clavier virtuel (C2 – C6)
+                        <span class="text-[11px] font-medium px-2 py-0.5 rounded-md bg-studio-800 text-gray-400 border border-studio-700">Interactif</span>
+                    </h2>
+                    <div class="flex flex-wrap items-center gap-4 mt-1.5 text-xs text-gray-400">
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-3 h-3 rounded bg-cyan-400 inline-block"></span>
+                            Touche enfoncée
+                        </span>
+                        <span class="flex items-center gap-1.5">
+                            <span class="w-3 h-3 rounded bg-amber-400 inline-block"></span>
+                            Maintenue par la pédale
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Commandes de simulation (sans piano MIDI) -->
+                <div class="flex flex-wrap items-center gap-2">
+                    <button id="btn-sim-pedal" type="button" class="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold border transition bg-studio-800 border-studio-700 text-gray-300 hover:border-amber-500/50 hover:text-amber-300 active:scale-95">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 14l-7 7m0 0l-7-7m7 7V3"/>
+                        </svg>
+                        Simuler Pédale Sustain (Espace)
+                    </button>
+
+                    <button id="btn-sim-latch" type="button" title="Garde les touches cliquées enfoncées pour former des accords à la souris" class="px-3.5 py-2 rounded-xl text-xs font-bold border transition bg-studio-800 border-studio-700 text-gray-300 hover:border-cyan-500/50 hover:text-cyan-300 active:scale-95">
+                        Mode Maintien Clic : OFF
+                    </button>
+
+                    <button id="btn-clear-notes" type="button" class="px-3.5 py-2 rounded-xl text-xs font-bold border transition bg-studio-800 border-studio-700 text-rose-300 hover:bg-rose-500/10 hover:border-rose-500/40 active:scale-95">
+                        Tout relâcher
+                    </button>
+                </div>
+            </div>
+
+            <!-- Conteneur scrollable pour le piano -->
+            <div class="overflow-x-auto custom-scrollbar pb-2 rounded-xl">
+                <div id="piano-keyboard" class="piano-container min-w-[820px]">
+                    <!-- Généré dynamiquement par JavaScript -->
+                </div>
+            </div>
+        </section>
+
+        <!-- HISTORIQUE RÉCENT & AIDE USB-MIDI -->
+        <section class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            
+            <!-- Historique des accords -->
+            <div class="lg:col-span-2 rounded-3xl bg-studio-900 border border-studio-700/80 p-5">
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                        <svg class="w-4 h-4 text-cyan-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                        </svg>
+                        Historique récent (avec pédale)
+                    </h2>
+                    <button id="btn-clear-history" type="button" class="text-xs text-gray-400 hover:text-white transition">
+                        Effacer
+                    </button>
+                </div>
+                <div id="chord-history-list" class="flex flex-wrap gap-2 min-h-[56px] items-center">
+                    <span class="text-xs text-gray-500 italic">Les accords joués apparaîtront ici...</span>
+                </div>
+            </div>
+
+            <!-- Aide rapide MIDI & CC64 -->
+            <div class="rounded-3xl bg-studio-900 border border-studio-700/80 p-5 flex flex-col gap-3">
+                <h2 class="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                    <svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    Guide rapide USB-MIDI
+                </h2>
+                <ul class="text-xs text-gray-400 space-y-2 leading-relaxed">
+                    <li>
+                        <strong class="text-gray-200">Connexion :</strong> Branchez le câble USB-MIDI de votre piano à l'ordinateur, puis sélectionnez-le dans la liste en haut.
+                    </li>
+                    <li>
+                        <strong class="text-gray-200">Navigateurs compatibles :</strong> Utilisez Google Chrome, Microsoft Edge ou Opera pour la Web MIDI API.
+                    </li>
+                    <li>
+                        <strong class="text-gray-200">Pédale CC64 :</strong> Le message <code class="px-1.5 py-0.5 rounded bg-studio-800 text-amber-300 font-mono">CC 64</code> (&ge; 64) active le sustain. La carte <span class="text-cyan-300">Sans pédale</span> l'ignore tandis que la carte <span class="text-amber-300">Avec pédale</span> maintient les notes jusqu'au relâchement.
+                    </li>
+                </ul>
+            </div>
+        </section>
+    </main>
+
+    <!-- SCRIPT PRINCIPAL DE CHORDSVISION -->
+    <script>
+        /**
+         * ChordsVision - Application de détection d'accords MIDI en temps réel
+         * Supporte la Web MIDI API, le double affichage (avec/sans pédale CC64),
+         * la notation # (par défaut) ou b, et un clavier virtuel interactif.
+         */
+
+        // --- ÉTAT GLOBAL DE L'APPLICATION ---
+        const state = {
+            midiAccess: null,
+            selectedInputId: null,
+            useSharps: true, // Dièses (#) activés par défaut selon la préférence utilisateur
+            pedalDown: false,
+            latchMode: false, // Permet de cliquer plusieurs notes à la souris pour simuler un accord
+            physicalNotes: new Set(),  // Notes MIDI physiquement enfoncées
+            sustainedNotes: new Set(), // Notes MIDI maintenues uniquement par la pédale CC64
+            history: [],
+            lastHistoryChord: null,
+            keyElements: new Map(), // Map midiNumber -> élément DOM
+        };
+
+        // --- CONSTANTES MUSICALES ---
+        const NOTE_NAMES_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+        const NOTE_NAMES_FLAT  = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+        // Dictionnaire complet des formules d'accords (intervalles en demi-tons depuis la fondamentale)
+        const CHORD_PATTERNS = [
+            // Triades
+            { intervals: [0, 4, 7], suffix: '', name: 'Majeur', structure: 'Fondamentale, Tierce majeure, Quinte juste' },
+            { intervals: [0, 3, 7], suffix: 'm', name: 'Mineur', structure: 'Fondamentale, Tierce mineure, Quinte juste' },
+            { intervals: [0, 3, 6], suffix: 'dim', name: 'Diminué', structure: 'Fondamentale, Tierce mineure, Quinte diminuée' },
+            { intervals: [0, 4, 8], suffix: 'aug', name: 'Augmenté', structure: 'Fondamentale, Tierce majeure, Quinte augmentée' },
+            { intervals: [0, 5, 7], suffix: 'sus4', name: 'Suspendu 4', structure: 'Fondamentale, Quarte juste, Quinte juste' },
+            { intervals: [0, 2, 7], suffix: 'sus2', name: 'Suspendu 2', structure: 'Fondamentale, Seconde majeure, Quinte juste' },
+            { intervals: [0, 7], suffix: '5', name: 'Power Chord (Quinte)', structure: 'Fondamentale, Quinte juste' },
+
+            // Accords de 7e
+            { intervals: [0, 4, 7, 11], suffix: 'maj7', name: 'Majeur 7', structure: 'Fond., 3M, 5J, 7M' },
+            { intervals: [0, 4, 7, 10], suffix: '7', name: 'Dominante 7', structure: 'Fond., 3M, 5J, 7m' },
+            { intervals: [0, 3, 7, 10], suffix: 'm7', name: 'Mineur 7', structure: 'Fond., 3m, 5J, 7m' },
+            { intervals: [0, 3, 7, 11], suffix: 'm(maj7)', name: 'Mineur Majeur 7', structure: 'Fond., 3m, 5J, 7M' },
+            { intervals: [0, 3, 6, 10], suffix: 'm7b5', name: 'Demi-diminué', structure: 'Fond., 3m, 5dim, 7m' },
+            { intervals: [0, 3, 6, 9], suffix: 'dim7', name: 'Diminué 7', structure: 'Fond., 3m, 5dim, 7dim' },
+            { intervals: [0, 5, 7, 10], suffix: '7sus4', name: '7 Suspendu 4', structure: 'Fond., 4J, 5J, 7m' },
+            { intervals: [0, 4, 8, 10], suffix: 'aug7', name: 'Augmenté 7', structure: 'Fond., 3M, 5aug, 7m' },
+            { intervals: [0, 4, 8, 11], suffix: 'maj7#5', name: 'Majeur 7 #5', structure: 'Fond., 3M, 5aug, 7M' },
+
+            // Accords de 6e et add
+            { intervals: [0, 4, 7, 9], suffix: '6', name: 'Majeur 6', structure: 'Fond., 3M, 5J, 6M' },
+            { intervals: [0, 3, 7, 9], suffix: 'm6', name: 'Mineur 6', structure: 'Fond., 3m, 5J, 6M' },
+            { intervals: [0, 2, 4, 7], suffix: 'add9', name: 'Majeur add9', structure: 'Fond., 3M, 5J, 9M' },
+            { intervals: [0, 2, 3, 7], suffix: 'm(add9)', name: 'Mineur add9', structure: 'Fond., 3m, 5J, 9M' },
+            { intervals: [0, 4, 5, 7], suffix: 'add11', name: 'Majeur add11', structure: 'Fond., 3M, 4J, 5J' },
+
+            // Accords de 9e (avec ou sans quinte)
+            { intervals: [0, 2, 4, 7, 11], suffix: 'maj9', name: 'Majeur 9', structure: 'Fond., 3M, 5J, 7M, 9M' },
+            { intervals: [0, 2, 4, 11], suffix: 'maj9', name: 'Majeur 9 (sans 5te)', structure: 'Fond., 3M, 7M, 9M' },
+            { intervals: [0, 2, 4, 7, 10], suffix: '9', name: 'Dominante 9', structure: 'Fond., 3M, 5J, 7m, 9M' },
+            { intervals: [0, 2, 4, 10], suffix: '9', name: 'Dominante 9 (sans 5te)', structure: 'Fond., 3M, 7m, 9M' },
+            { intervals: [0, 2, 3, 7, 10], suffix: 'm9', name: 'Mineur 9', structure: 'Fond., 3m, 5J, 7m, 9M' },
+            { intervals: [0, 2, 3, 10], suffix: 'm9', name: 'Mineur 9 (sans 5te)', structure: 'Fond., 3m, 7m, 9M' },
+            { intervals: [0, 2, 4, 7, 9], suffix: '6/9', name: '6/9', structure: 'Fond., 3M, 5J, 6M, 9M' },
+        ];
+
+        // --- RÉFÉRENCES DOM ---
+        const dom = {
+            statusDot: document.getElementById('midi-status-dot'),
+            statusText: document.getElementById('midi-status-text'),
+            midiSelect: document.getElementById('midi-input-select'),
+            btnRefresh: document.getElementById('btn-refresh-midi'),
+            btnSharp: document.getElementById('btn-notation-sharp'),
+            btnFlat: document.getElementById('btn-notation-flat'),
+            banner: document.getElementById('midi-message-banner'),
+            bannerText: document.getElementById('midi-message-text'),
+            // Carte 1 (Sans pédale)
+            noPedalName: document.getElementById('chord-no-pedal-name'),
+            noPedalFull: document.getElementById('chord-no-pedal-full'),
+            noPedalNotes: document.getElementById('chord-no-pedal-notes'),
+            noPedalStructure: document.getElementById('chord-no-pedal-structure'),
+            // Carte 2 (Avec pédale)
+            withPedalName: document.getElementById('chord-with-pedal-name'),
+            withPedalFull: document.getElementById('chord-with-pedal-full'),
+            withPedalNotes: document.getElementById('chord-with-pedal-notes'),
+            withPedalStructure: document.getElementById('chord-with-pedal-structure'),
+            pedalBadge: document.getElementById('pedal-status-badge'),
+            pedalDot: document.getElementById('pedal-status-dot'),
+            pedalText: document.getElementById('pedal-status-text'),
+            // Clavier & simulation
+            piano: document.getElementById('piano-keyboard'),
+            btnSimPedal: document.getElementById('btn-sim-pedal'),
+            btnSimLatch: document.getElementById('btn-sim-latch'),
+            btnClearNotes: document.getElementById('btn-clear-notes'),
+            // Historique
+            historyList: document.getElementById('chord-history-list'),
+            btnClearHistory: document.getElementById('btn-clear-history'),
+        };
+
+        // --- UTILITAIRES DE NOTATION ---
+        function getNoteName(midiNote, includeOctave = false) {
+            const names = state.useSharps ? NOTE_NAMES_SHARP : NOTE_NAMES_FLAT;
+            const note = names[midiNote % 12];
+            if (!includeOctave) return note;
+            const octave = Math.floor(midiNote / 12) - 1;
+            return `${note}${octave}`;
+        }
+
+        function isBlackKey(midiNote) {
+            const pc = midiNote % 12;
+            return [1, 3, 6, 8, 10].includes(pc);
+        }
+
+        function showBanner(msg) {
+            dom.bannerText.textContent = msg;
+            dom.banner.classList.remove('hidden');
+        }
+
+        function hideBanner() {
+            dom.banner.classList.add('hidden');
+        }
+
+        // --- MOTEUR DE DÉTECTION D'ACCORDS ---
+        function arraysEqual(a, b) {
+            if (a.length !== b.length) return false;
+            for (let i = 0; i < a.length; i++) {
+                if (a[i] !== b[i]) return false;
+            }
+            return true;
+        }
+
+        /**
+         * Analyse un ensemble de notes MIDI et retourne le meilleur accord trouvé.
+         */
+        function detectChord(notesSet) {
+            if (notesSet.size === 0) return null;
+
+            const sortedNotes = Array.from(notesSet).sort((a, b) => a - b);
+            const bassNote = sortedNotes[0];
+            const bassPC = bassNote % 12;
+
+            // Classes de hauteur uniques (0..11)
+            const uniquePCs = Array.from(new Set(sortedNotes.map(n => n % 12)));
+
+            // Une seule note jouée
+            if (uniquePCs.length === 1) {
+                const name = getNoteName(bassPC);
+                return {
+                    symbol: name,
+                    fullName: `Note seule : ${name}`,
+                    structure: 'Note unique (unisson)',
+                    sortedNotes
+                };
+            }
+
+            // Tester chaque classe de hauteur comme fondamentale potentielle
+            const candidates = [];
+
+            for (const rootPC of uniquePCs) {
+                const intervals = uniquePCs
+                    .map(pc => (pc - rootPC + 12) % 12)
+                    .sort((a, b) => a - b);
+
+                for (const pattern of CHORD_PATTERNS) {
+                    if (arraysEqual(intervals, pattern.intervals)) {
+                        const isRootPosition = rootPC === bassPC;
+                        candidates.push({
+                            rootPC,
+                            pattern,
+                            score: isRootPosition ? 10 : 5
+                        });
+                    }
+                }
+            }
+
+            if (candidates.length > 0) {
+                // Privilégier la position fondamentale (basse = fondamentale)
+                candidates.sort((a, b) => b.score - a.score);
+                const best = candidates[0];
+                const rootName = getNoteName(best.rootPC);
+                const bassName = getNoteName(bassPC);
+                const isSlash = best.rootPC !== bassPC;
+
+                return {
+                    symbol: `${rootName}${best.pattern.suffix}${isSlash ? '/' + bassName : ''}`,
+                    fullName: `${rootName} ${best.pattern.name}${isSlash ? ` (basse ${bassName})` : ''}`,
+                    structure: best.pattern.structure,
+                    sortedNotes
+                };
+            }
+
+            // Cas où deux notes forment un intervalle simple non listé
+            if (uniquePCs.length === 2) {
+                const diff = (uniquePCs[1] - uniquePCs[0] + 12) % 12;
+                const intervalNames = {
+                    1: 'Seconde mineure', 2: 'Seconde majeure', 3: 'Tierce mineure',
+                    4: 'Tierce majeure', 5: 'Quarte juste', 6: 'Triton',
+                    7: 'Quinte juste', 8: 'Sixte mineure', 9: 'Sixte majeure',
+                    10: 'Septième mineure', 11: 'Septième majeure'
+                };
+                return {
+                    symbol: `${getNoteName(sortedNotes[0])} + ${getNoteName(sortedNotes[1])}`,
+                    fullName: `Intervalle : ${intervalNames[diff] || 'Inconnu'}`,
+                    structure: `${diff} demi-tons`,
+                    sortedNotes
+                };
+            }
+
+            // Accord complexe / non reconnu dans le dictionnaire
+            return {
+                symbol: uniquePCs.map(pc => getNoteName(pc)).join(' - '),
+                fullName: 'Accord / Voicing libre',
+                structure: `${uniquePCs.length} notes distinctes`,
+                sortedNotes
+            };
+        }
+
+        // --- MISE À JOUR DE L'INTERFACE ---
+        function renderChordCard(result, els, themeColor) {
+            if (!result) {
+                els.name.textContent = '—';
+                els.full.textContent = 'En attente de notes...';
+                els.notes.innerHTML = '<span class="text-xs text-gray-500 italic">Aucune note active</span>';
+                els.structure.textContent = '—';
+                return;
+            }
+
+            els.name.textContent = result.symbol;
+            els.full.textContent = result.fullName;
+            els.structure.textContent = result.structure;
+
+            // Affichage des badges de notes
+            const badgeClass = themeColor === 'cyan'
+                ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+                : 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+
+            els.notes.innerHTML = result.sortedNotes.map(n => {
+                const isOnlySustained = themeColor === 'amber' && !state.physicalNotes.has(n);
+                const extraStyle = isOnlySustained
+                    ? 'bg-amber-500/25 text-amber-200 border-amber-400/50'
+                    : badgeClass;
+                return `<span class="px-2 py-0.5 rounded-md border font-mono text-xs font-bold ${extraStyle}">${getNoteName(n, true)}</span>`;
+            }).join('');
+        }
+
+        function updateHistory(chordResult) {
+            if (!chordResult || chordResult.sortedNotes.length < 3) return;
+            if (chordResult.symbol === state.lastHistoryChord) return;
+
+            state.lastHistoryChord = chordResult.symbol;
+            state.history.unshift(chordResult.symbol);
+            if (state.history.length > 14) state.history.pop();
+
+            dom.historyList.innerHTML = state.history.map((sym, idx) => `
+                <span class="px-3 py-1.5 rounded-xl font-mono text-sm font-bold border ${
+                    idx === 0
+                        ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                        : 'bg-studio-800 border-studio-700 text-gray-300'
+                }">${sym}</span>
+            `).join('');
+        }
+
+        function updateAllUI() {
+            // 1. Mise à jour des touches visuelles du clavier virtuel
+            for (const [midi, el] of state.keyElements.entries()) {
+                el.classList.remove('active-physical', 'active-sustained');
+                if (state.physicalNotes.has(midi)) {
+                    el.classList.add('active-physical');
+                } else if (state.sustainedNotes.has(midi)) {
+                    el.classList.add('active-sustained');
+                }
+            }
+
+            // 2. Mise à jour du badge de pédale
+            if (state.pedalDown) {
+                dom.pedalBadge.className = 'flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-500/50 text-amber-300 text-[11px] font-mono font-semibold transition-all shadow-[0_0_12px_rgba(245,158,11,0.25)]';
+                dom.pedalDot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse';
+                dom.pedalText.textContent = 'Pédale : Enfoncée';
+
+                dom.btnSimPedal.classList.add('bg-amber-500/20', 'border-amber-500/60', 'text-amber-300');
+                dom.btnSimPedal.classList.remove('bg-studio-800', 'border-studio-700', 'text-gray-300');
+            } else {
+                dom.pedalBadge.className = 'flex items-center gap-1.5 px-3 py-1 rounded-lg bg-studio-800 border border-studio-700 text-gray-400 text-[11px] font-mono font-semibold transition-all';
+                dom.pedalDot.className = 'w-2 h-2 rounded-full bg-gray-500';
+                dom.pedalText.textContent = 'Pédale : Relâchée';
+
+                dom.btnSimPedal.classList.remove('bg-amber-500/20', 'border-amber-500/60', 'text-amber-300');
+                dom.btnSimPedal.classList.add('bg-studio-800', 'border-studio-700', 'text-gray-300');
+            }
+
+            // 3. Calcul et affichage des deux accords en simultané
+            const noPedalResult = detectChord(state.physicalNotes);
+            renderChordCard(noPedalResult, {
+                name: dom.noPedalName,
+                full: dom.noPedalFull,
+                notes: dom.noPedalNotes,
+                structure: dom.noPedalStructure
+            }, 'cyan');
+
+            const combinedNotes = new Set([...state.physicalNotes, ...state.sustainedNotes]);
+            const withPedalResult = detectChord(combinedNotes);
+            renderChordCard(withPedalResult, {
+                name: dom.withPedalName,
+                full: dom.withPedalFull,
+                notes: dom.withPedalNotes,
+                structure: dom.withPedalStructure
+            }, 'amber');
+
+            // 4. Ajout à l'historique (basé sur la vue avec pédale)
+            updateHistory(withPedalResult);
+        }
+
+        // --- GESTION DES ÉVÉNEMENTS DE NOTES ET DE PÉDALE ---
+        function noteOn(midi) {
+            state.physicalNotes.add(midi);
+            state.sustainedNotes.delete(midi);
+            updateAllUI();
+        }
+
+        function noteOff(midi) {
+            state.physicalNotes.delete(midi);
+            if (state.pedalDown) {
+                state.sustainedNotes.add(midi);
+            } else {
+                state.sustainedNotes.delete(midi);
+            }
+            updateAllUI();
+        }
+
+        function setPedal(isDown) {
+            if (state.pedalDown === isDown) return;
+            state.pedalDown = isDown;
+            if (!isDown) {
+                // Au relâchement de la pédale, toutes les notes uniquement maintenues s'arrêtent
+                state.sustainedNotes.clear();
+            }
+            updateAllUI();
+        }
+
+        // --- GÉNÉRATION DU CLAVIER VIRTUEL (C2 = 36 à C6 = 84) ---
+        function buildPiano() {
+            dom.piano.innerHTML = '';
+            state.keyElements.clear();
+
+            const startNote = 36; // C2
+            const endNote = 84;   // C6
+
+            let currentWhiteKey = null;
+
+            for (let midi = startNote; midi <= endNote; midi++) {
+                if (!isBlackKey(midi)) {
+                    const whiteKey = document.createElement('div');
+                    whiteKey.className = 'key-white';
+                    whiteKey.dataset.midi = midi;
+
+                    // Étiquette uniquement sur les Do (C) pour garder le clavier épuré
+                    if (midi % 12 === 0) {
+                        const label = document.createElement('span');
+                        label.textContent = getNoteName(midi, true);
+                        whiteKey.appendChild(label);
+                    }
+
+                    attachKeyEvents(whiteKey, midi);
+                    dom.piano.appendChild(whiteKey);
+                    state.keyElements.set(midi, whiteKey);
+                    currentWhiteKey = whiteKey;
+                } else if (currentWhiteKey) {
+                    const blackKey = document.createElement('div');
+                    blackKey.className = 'key-black';
+                    blackKey.dataset.midi = midi;
+                    // Positionnement précis à cheval entre deux touches blanches
+                    blackKey.style.right = '-31%';
+
+                    attachKeyEvents(blackKey, midi);
+                    currentWhiteKey.appendChild(blackKey);
+                    state.keyElements.set(midi, blackKey);
+                }
+            }
+        }
+
+        function attachKeyEvents(el, midi) {
+            el.addEventListener('pointerdown', (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                if (state.latchMode) {
+                    if (state.physicalNotes.has(midi)) {
+                        noteOff(midi);
+                    } else {
+                        noteOn(midi);
+                    }
+                } else {
+                    noteOn(midi);
+                }
+            });
+
+            el.addEventListener('pointerup', (e) => {
+                e.stopPropagation();
+                if (!state.latchMode) {
+                    noteOff(midi);
+                }
+            });
+
+            el.addEventListener('pointerleave', (e) => {
+                if (!state.latchMode && state.physicalNotes.has(midi)) {
+                    noteOff(midi);
+                }
+            });
+        }
+
+        // --- WEB MIDI API ---
+        function onMIDIMessage(event) {
+            const [status, data1, data2] = event.data;
+            const command = status & 0xf0;
+
+            // Note On (144) avec vélocité > 0
+            if (command === 144 && data2 > 0) {
+                noteOn(data1);
+            }
+            // Note Off (128) ou Note On avec vélocité 0
+            else if (command === 128 || (command === 144 && data2 === 0)) {
+                noteOff(data1);
+            }
+            // Control Change (176) -> CC 64 = Pédale Sustain
+            else if (command === 176 && data1 === 64) {
+                setPedal(data2 >= 64);
+            }
+        }
+
+        function bindMIDIInput(inputId) {
+            if (!state.midiAccess) return;
+
+            // Détacher les anciens listeners
+            for (const input of state.midiAccess.inputs.values()) {
+                input.onmidimessage = null;
+            }
+
+            if (!inputId) {
+                state.selectedInputId = null;
+                updateConnectionBadge(false);
+                return;
+            }
+
+            const selectedInput = state.midiAccess.inputs.get(inputId);
+            if (selectedInput) {
+                selectedInput.onmidimessage = onMIDIMessage;
+                state.selectedInputId = inputId;
+                updateConnectionBadge(true, selectedInput.name);
+            } else {
+                updateConnectionBadge(false);
+            }
+        }
+
+        function updateConnectionBadge(connected, deviceName = '') {
+            if (connected) {
+                dom.statusDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]';
+                dom.statusText.textContent = deviceName ? `Connecté : ${deviceName}` : 'Connecté';
+                dom.statusText.className = 'text-emerald-300 font-semibold truncate max-w-[180px] sm:max-w-[240px]';
+            } else {
+                dom.statusDot.className = 'w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse';
+                dom.statusText.textContent = 'Déconnecté';
+                dom.statusText.className = 'text-gray-300';
+            }
+        }
+
+        function populateMIDIInputs() {
+            if (!state.midiAccess) return;
+
+            const inputs = Array.from(state.midiAccess.inputs.values());
+            dom.midiSelect.innerHTML = '';
+
+            if (inputs.length === 0) {
+                const opt = document.createElement('option');
+                opt.value = '';
+                opt.textContent = 'Aucun clavier MIDI détecté';
+                dom.midiSelect.appendChild(opt);
+                bindMIDIInput(null);
+                return;
+            }
+
+            inputs.forEach(input => {
+                const opt = document.createElement('option');
+                opt.value = input.id;
+                opt.textContent = input.name || `Entrée MIDI (${input.id})`;
+                dom.midiSelect.appendChild(opt);
+            });
+
+            // Conserver le périphérique précédent s'il existe encore, sinon prendre le premier
+            const stillExists = inputs.some(i => i.id === state.selectedInputId);
+            const targetId = stillExists ? state.selectedInputId : inputs[0].id;
+            dom.midiSelect.value = targetId;
+            bindMIDIInput(targetId);
+        }
+
+        async function initMIDI() {
+            if (!navigator.requestMIDIAccess) {
+                showBanner("Votre navigateur ne supporte pas la Web MIDI API. Utilisez Google Chrome, Edge ou Opera pour brancher votre piano USB-MIDI. Vous pouvez néanmoins tester ChordsVision avec le clavier virtuel ci-dessous.");
+                updateConnectionBadge(false);
+                return;
+            }
+
+            try {
+                hideBanner();
+                state.midiAccess = await navigator.requestMIDIAccess();
+                populateMIDIInputs();
+
+                state.midiAccess.onstatechange = () => {
+                    populateMIDIInputs();
+                };
+            } catch (err) {
+                showBanner("Impossible d'accéder aux ports MIDI. Vérifiez les permissions du navigateur ou cliquez sur « Reconnecter ».");
+                updateConnectionBadge(false);
+            }
+        }
+
+        // --- ÉCOUTEURS D'ÉVÉNEMENTS UI ---
+        dom.midiSelect.addEventListener('change', (e) => {
+            bindMIDIInput(e.target.value);
+        });
+
+        dom.btnRefresh.addEventListener('click', () => {
+            initMIDI();
+        });
+
+        // Bascule Dièses (#) / Bémols (b)
+        dom.btnSharp.addEventListener('click', () => {
+            state.useSharps = true;
+            dom.btnSharp.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition bg-cyan-500 text-studio-950 shadow';
+            dom.btnFlat.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition text-gray-400 hover:text-white';
+            updateAllUI();
+        });
+
+        dom.btnFlat.addEventListener('click', () => {
+            state.useSharps = false;
+            dom.btnFlat.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition bg-cyan-500 text-studio-950 shadow';
+            dom.btnSharp.className = 'px-3 py-1.5 rounded-lg text-xs font-bold transition text-gray-400 hover:text-white';
+            updateAllUI();
+        });
+
+        // Simulation pédale de sustain (bouton + barre d'espace)
+        dom.btnSimPedal.addEventListener('click', () => {
+            setPedal(!state.pedalDown);
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && !e.repeat && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SELECT') {
+                e.preventDefault();
+                setPedal(true);
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault();
+                setPedal(false);
+            }
+        });
+
+        // Mode maintien clic (Latch) pour former des accords facilement à la souris
+        dom.btnSimLatch.addEventListener('click', () => {
+            state.latchMode = !state.latchMode;
+            dom.btnSimLatch.textContent = `Mode Maintien Clic : ${state.latchMode ? 'ON' : 'OFF'}`;
+            if (state.latchMode) {
+                dom.btnSimLatch.classList.add('bg-cyan-500/20', 'border-cyan-500/60', 'text-cyan-300');
+                dom.btnSimLatch.classList.remove('bg-studio-800', 'border-studio-700', 'text-gray-300');
+            } else {
+                dom.btnSimLatch.classList.remove('bg-cyan-500/20', 'border-cyan-500/60', 'text-cyan-300');
+                dom.btnSimLatch.classList.add('bg-studio-800', 'border-studio-700', 'text-gray-300');
+            }
+        });
+
+        // Tout relâcher
+        dom.btnClearNotes.addEventListener('click', () => {
+            state.physicalNotes.clear();
+            state.sustainedNotes.clear();
+            state.pedalDown = false;
+            updateAllUI();
+        });
+
+        // Effacer l'historique
+        dom.btnClearHistory.addEventListener('click', () => {
+            state.history = [];
+            state.lastHistoryChord = null;
+            dom.historyList.innerHTML = '<span class="text-xs text-gray-500 italic">Les accords joués apparaîtront ici...</span>';
+        });
+
+        // --- INITIALISATION ---
+        window.addEventListener('load', () => {
+            buildPiano();
+            initMIDI();
+            updateAllUI();
+        });
+    </script>
+</body>
+</html>
